@@ -25,9 +25,10 @@ let data=await res.json()
 if(!res.ok)throw Error(data.estado==='pendiente'?'Tu solicitud está pendiente de aprobación.':data.estado==='rechazado'?'Solicitud rechazada. Consulta al administrador.':data.error||'No fue posible completar la solicitud.')
 f.reset();V(false)
 if(login){await result(db.auth.setSession(data));let p=await result(db.from('funcionarios').select('nombre,usuario,rol,estamento').single());onLogin(p);return ''}
-return action==='solicitar'?'Solicitud enviada. Espera la aprobación del administrador.':profile?'Cuenta activa.':'Contraseña actualizada.'
+return action==='solicitar'?'Solicitud enviada. Espera la aprobación del administrador.':profile?'Cuenta activa de '+(fields.rol==='supervisor'?'supervisor':'usuario normal')+'.':'Contraseña actualizada.'
 }}>
 {profile&&<><Input name="nombre" label="Nombre y apellido" maxLength={100}/><Input name="estamento" label="Estamento" opts={['TENS','Enfermero']}/></>}
+{action==='crear'&&<><label>Tipo de cuenta<select name="rol" defaultValue="funcionario" required><option value="funcionario">Usuario normal</option><option value="supervisor">Supervisor</option></select></label><p>El usuario normal ve sus propias estadísticas. El supervisor ve las estadísticas de todas las salidas.</p></>}
 <Input name="usuario" label="Usuario" placeholder="nombre.apellido" autoCapitalize="none" autoComplete="username" pattern="[A-Za-z0-9][A-Za-z0-9._\-]{2,49}" title="Entre 3 y 50 caracteres, sin espacios ni tildes"/>
 <Input name="clave" label={action==='restablecer'?'Nueva contraseña':'Contraseña'} type={visible?'text':'password'} autoComplete={login?'current-password':'new-password'} minLength={10} placeholder="Mínimo 10 caracteres"/>
 {!login&&<Input name="confirmar" label="Confirmar contraseña" type={visible?'text':'password'} autoComplete="new-password" minLength={10}/>}
