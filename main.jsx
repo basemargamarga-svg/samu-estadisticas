@@ -45,10 +45,39 @@ return <div className="multi"><strong>{label}</strong>{list.length>10&&<input ty
 <div className="choices">{list.filter(x=>arr.includes(x)||norm(x).includes(norm(q))).map(x=><label key={x} className="check"><input type="checkbox" name={name} value={x} checked={arr.includes(x)} onChange={e=>A(e.target.checked?[...arr,x]:arr.filter(y=>x!==y))}/>{x}</label>)}</div>{name!=='tipos_movil'&&<input placeholder="Otro (opcional)" aria-label={'Otro '+label} name={name+'Extra'}/>}<small>{arr.join(' · ')}</small></div>}
 const bases=['Base Satélite Belloto Sur','Base Marga Marga']
 const meds=['Diazepam 10 mg','Fentanilo 0,1 mg','Fentanilo 0,5 mg','Ketamina 500 mg','Midazolam 5 mg','Midazolam 50 mg','Morfina 10 mg']
+function categoriaEdad(valor,unidad){
+ if(valor===''||!Number.isInteger(Number(valor))||Number(valor)<0)return ''
+ const n=Number(valor)
+ if(unidad==='Días')return n<=28?'Neonatal':n<=365?'Pediátrico':''
+ if(unidad==='Meses'&&n>0)return n<180?'Pediátrico':'Adulto'
+ if(unidad==='Años'&&n>0)return n<15?'Pediátrico':'Adulto'
+ return ''
+}
+function EdadPaciente(){
+ const [sin,setSin]=state(false),[edad,setEdad]=state(''),[unidad,setUnidad]=state('Años')
+ const tipo=sin?'Sin paciente':categoriaEdad(edad,unidad)
+ return <>
+ <div style={{gridColumn:'1 / -1'}}>
+ <label className="check"><input type="checkbox" checked={sin} onChange={e=>setSin(e.target.checked)}/>Sin paciente</label>
+ {!sin&&<div className="grid">
+ <Input type="number" name="edad" label="Edad" min={unidad==='Días'?0:1} max={unidad==='Días'?365:undefined} step="1" value={edad} onChange={e=>setEdad(e.target.value)}/>
+ <Input name="unidad_edad" label="Unidad de edad" opts={options.Unidad} value={unidad} onChange={e=>setUnidad(e.target.value)}/>
+ </div>}
+ <input type="hidden" name="paciente" value={tipo}/>
+ <output aria-live="polite">Tipo de paciente · {tipo||(edad==='0'?'Indica la edad en días o meses':unidad==='Días'&&Number(edad)>365?'Usa meses o años':'Ingresa la edad y la unidad')}</output>
+ {!sin&&<p>Hasta 28 días, usa días. Desde 29 días hasta los 14 años corresponde a pediátrico. Desde 15 años corresponde a adulto.</p>}
+ </div>
+ {sin?<input type="hidden" name="genero" value="No aplica"/>:<Input name="genero" label="Género" opts={options.Genero}/>}
+ </>
+}
 function Registro({p}){
 let [values,S]=state({}),[rev,K]=state(0)
 let sel=(name,k,label=k)=><Input name={name} label={label} opts={options[k]}/>
 async function save(d,f){
+if(d.paciente!=='Sin paciente'){
+ d.paciente=categoriaEdad(d.edad,d.unidad_edad)
+ if(!d.paciente)throw Error('Revisa la edad y su unidad.')
+}
 let fd=new FormData(f);delete d.z17na;delete d.z8na
 for(let k of ['diagnosticos','destinos','moviles','tipos_movil']){
 let extra=d[k+'Extra']?.trim();delete d[k+'Extra'];d[k]=fd.getAll(k);if(extra&&!d[k].includes(extra))d[k].push(extra)
@@ -64,7 +93,7 @@ await result(db.from('salidas').insert(d));K(rev+1);S({});return 'Salida guardad
 return <Form submit={save} title="Guardar salida"><div key={rev} onChange={e=>{let t=e.target;S({...values,[t.name]:t.type==='checkbox'?t.checked:t.value})}}>
 <fieldset className="bases"><legend>Base de la salida</legend><div>{bases.map(base=><label key={base}><input type="radio" name="base" value={base} required/>{base}</label>)}</div></fieldset>
 <section><h2>01　Turno y despacho</h2><div className="grid">{sel('turno','Turno')}<Input type="date" name="fecha_turno" label="Fecha de inicio del turno"/><Input name="x8" label="X-8"/>{sel('comuna','Comuna')}{sel('prioridad','Prioridad')}<Input label="Responsable" value={p.nombre} readOnly/></div><Input name="motivo" label="Motivo de despacho" placeholder="Omite datos identificatorios del paciente"/></section>
-<section><h2>02　Paciente y atención</h2><div className="grid">{sel('paciente','Paciente')}{values.paciente!=='Sin paciente'?<><Input type="number" name="edad" min="0" label="Edad"/>{sel('unidad_edad','Unidad')}{sel('genero','Genero','Género')}</>:<input type="hidden" name="genero" value="No aplica"/>}{sel('clave','Clave')}{values.clave==='1'&&sel('corpuls','Corpuls','Corpuls y resultado')}</div><Multi list={options.Diagnóstico} label="Observación diagnóstica según FAP" name="diagnosticos"/></section>
+<section><h2>02　Paciente y atención</h2><div className="grid"><EdadPaciente/>{sel('clave','Clave')}{values.clave==='1'&&sel('corpuls','Corpuls','Corpuls y resultado')}</div><Multi list={options.Diagnóstico} label="Observación diagnóstica según FAP" name="diagnosticos"/></section>
 <section><h2>03　Traslado</h2><div className="grid">{sel('traslado','Traslado','Tipo de traslado')}{sel('condicion','Condición')}</div><Multi list={options.Destino} label="Destino" name="destinos"/></section>
 <section><h2>04　Móviles y recorrido</h2><Multi list={options.Móvil} name="moviles" label="Móvil"/><Multi list={options.Tipo} name="tipos_movil" label="Tipo de móvil"/><div className="grid">{['z17','z8'].map(k=><div key={k}><Input type="time" name={k} label={'Z-'+k.slice(1)} disabled={values[k+'na']||false}/><label className="check"><input type="checkbox" name={k+'na'} value="1"/>Sin hora registrada</label></div>)}<Input name="km_salida" type="number" min="0" step="any" label="Km de salida"/><Input name="km_llegada" type="number" min="0" step="any" label="Km de llegada"/></div>{values.km_llegada&&values.km_salida&&<p>{+(values.km_llegada-values.km_salida).toFixed(2)} km recorridos</p>}</section>
 <details><summary>05　Fármacos controlados · Opcional</summary><div className="grid">{meds.map(m=><Input key={m} label={m} name={m} type="number" min="0" max="6" required={false}/>)}</div></details></div></Form>}
