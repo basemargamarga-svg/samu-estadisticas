@@ -14,7 +14,7 @@ function Input({name,label,opts,type='text',...props}){return <label>{label}{opt
 function Form({submit,children,title}){
 const [busy,B]=state(false),[msg,M]=state('')
 return <form onInput={()=>M('')} onSubmit={async e=>{e.preventDefault();if(busy)return;let f=e.currentTarget;B(true);M('');try{M(await submit(Object.fromEntries(new FormData(f)),f))}catch(err){M(err instanceof TypeError?'No se pudo conectar. Comprueba tu conexión.':err.message)}finally{B(false)}}}>{children}<button className="primary" disabled={busy}>{busy?'Procesando…':title}</button>{msg&&<output role="status">{msg}</output>}</form>}
-function Account({action,onLogin}){
+function Account({action,onLogin,onCreated}){
 const login=action==='ingresar',profile=['crear','solicitar'].includes(action)
 const [visible,V]=state(false)
 return <Form title={{ingresar:'Iniciar sesión  →',solicitar:'Enviar solicitud',crear:'Crear cuenta',restablecer:'Restablecer contraseña'}[action]} submit={async({confirmar,...fields},f)=>{
@@ -23,7 +23,7 @@ let token=(await db.auth.getSession()).data.session?.access_token||key
 let res=await fetch(url+'/functions/v1/cuentas',{method:'POST',headers:{apikey:key,Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({...fields,accion:action})})
 let data=await res.json()
 if(!res.ok)throw Error(data.estado==='pendiente'?'Tu solicitud está pendiente de aprobación.':data.estado==='rechazado'?'Solicitud rechazada. Consulta al administrador.':data.error||'No fue posible completar la solicitud.')
-f.reset();V(false)
+f.reset();V(false);onCreated?.()
 if(login){await result(db.auth.setSession(data));let p=await result(db.from('funcionarios').select('nombre,usuario,rol,estamento').single());onLogin(p);return ''}
 return action==='solicitar'?'Solicitud enviada. Espera la aprobación de un administrador o supervisor.':profile?'Cuenta activa de '+(fields.rol==='supervisor'?'supervisor':'usuario normal')+'.':'Contraseña actualizada.'
 }}>
@@ -33,12 +33,45 @@ return action==='solicitar'?'Solicitud enviada. Espera la aprobación de un admi
 <Input name="clave" label={action==='restablecer'?'Nueva contraseña':'Contraseña'} type={visible?'text':'password'} autoComplete={login?'current-password':'new-password'} minLength={10} placeholder="Mínimo 10 caracteres"/>
 {!login&&<Input name="confirmar" label="Confirmar contraseña" type={visible?'text':'password'} autoComplete="new-password" minLength={10}/>}
 <label className="check"><input type="checkbox" checked={visible} onChange={()=>V(!visible)}/> Mostrar contraseña</label></Form>}
-function Admin(){
+
+function Directory({revision}){
+ const [list,L]=state([]),[busy,B]=state(true),[message,M]=state(''),[query,Q]=state('')
+ const roles={administrador:'Administrador',supervisor:'Supervisor',funcionario:'Usuario normal'}
+ const seq=React.useRef(0)
+ async function refresh(note=''){
+  const id=++seq.current
+  B(true);M(note)
+  try{
+   const rows=await result(db.rpc('directorio_funcionarios'))
+   if(id===seq.current)L(rows)
+  }catch{if(id===seq.current){L([]);M(note+' No se pudo cargar el listado. Intenta actualizar.')}}finally{if(id===seq.current)B(false)}
+ }
+ useEffect(()=>{refresh();return ()=>{seq.current++}},[revision])
+ async function change(a){
+  const grant=a.rol==='funcionario'
+  if(!confirm((grant?'¿Dar':'¿Quitar')+' permisos de supervisor a '+a.nombre+' (@'+a.usuario+')? '+(grant?'Podrá ver todas las estadísticas y gestionar cuentas.':'Volverá a ser usuario normal.')))return
+  B(true)
+  try{await result(db.rpc('cambiar_supervision',{cuenta:a.id,otorgar:grant}));await refresh(a.nombre+' ahora tiene el rol de '+(grant?'supervisor':'usuario normal')+'.')}
+  catch{await refresh('No se confirmó el cambio. Revisa el rol actual.')}
+ }
+ const filtered=list.filter(a=>[a.nombre,a.usuario,a.estamento,roles[a.rol]].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
+ return <section><h2>Cuentas de funcionarios ({list.length})</h2>
+ <label>Buscar por nombre, usuario, estamento o rol<input type="search" value={query} onChange={e=>Q(e.target.value)}/></label>
+ <button disabled={busy} onClick={()=>refresh()}>{busy?'Consultando…':'Actualizar cuentas'}</button>
+ {message&&<p role="status">{message}</p>}
+ {!busy&&!filtered.length&&!message&&<p>Sin coincidencias.</p>}
+ {filtered.map(a=><article key={a.id} style={{borderTop:'1px solid #38516a',marginTop:12,display:'flex',alignItems:'center',justifyContent:'space-between',flexWrap:'wrap',gap:10}}>
+ <div><strong>{a.nombre}</strong> · @{a.usuario}<br/>{a.estamento||'Sin estamento'} · <strong>{roles[a.rol]}</strong> · {a.activo?'Activa':a.estado==='pendiente'?'Pendiente':a.estado==='rechazado'?'Rechazada':'Inactiva'}</div>
+ {a.activo&&a.estado==='activo'&&['funcionario','supervisor'].includes(a.rol)&&<button disabled={busy} onClick={()=>change(a)}>{a.rol==='supervisor'?'Quitar permisos de supervisor':'Dar permisos de supervisor'}</button>}
+ </article>)}</section>
+}
+function Admin({isAdmin}){
+const [revision,bump]=state(0),reload=()=>bump(x=>x+1)
 let [rows,R]=state([]),[msg,M]=state(''),[busy,B]=state(false)
-async function load(args){B(true);M('');try{if(args)await result(db.rpc('revisar_solicitud',args));R(await result(db.rpc('solicitudes_pendientes')))}catch(e){M(e.message)}finally{B(false)}}
+async function load(args){B(true);M('');try{if(args){await result(db.rpc('revisar_solicitud',args));reload()}R(await result(db.rpc('solicitudes_pendientes')))}catch(e){M(e.message)}finally{B(false)}}
 useEffect(()=>{load()},[])
 return <><section><h2>Solicitudes pendientes</h2>{msg|| (busy?'Consultando…':!rows.length?'Sin solicitudes pendientes.':rows.map(r=><article key={r.cuenta}>{r.nombre} · {r.estamento} · {r.usuario}{[true,false].map(v=><button key={String(v)} onClick={()=>{if(confirm((v?'¿Aprobar':'¿Rechazar')+' a '+r.usuario+'?'))load({cuenta:r.cuenta,aprobar:v})}}>{v?'Aprobar':'Rechazar'}</button>)}</article>))}<button disabled={busy} onClick={()=>load()}>Actualizar</button></section>
-<details><summary>Crear cuenta activa</summary><Account action="crear"/></details><details><summary>Restablecer contraseña de funcionario</summary><Account action="restablecer"/></details></>}
+<details><summary>Crear cuenta activa</summary><Account action="crear" onCreated={reload}/></details><details><summary>Restablecer contraseña de funcionario</summary><Account action="restablecer"/></details>{isAdmin&&<Directory revision={revision}/>}</>}
 const norm=s=>s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'')
 function Multi({list,label,name}){
 let [q,Q]=state(''),[arr,A]=state([])
@@ -198,5 +231,5 @@ const statsName=canViewAll?'Estadísticas':'Mis estadísticas'
 return <><header><Brand/>{p&&<button onClick={async()=>{if(confirm('¿Cerrar sesión y descartar datos sin guardar?')){P(null);G('Nueva salida');await db.auth.signOut({scope:'local'})}}}>Cerrar sesión</button>}</header>
 {!p?<main><aside><small>ATENCIÓN PREHOSPITALARIA</small><h1>Estadísticas<br/>de salidas<span>.</span></h1><p>Registro de atenciones y actividad de los móviles de Marga Marga y Satélite Belloto Sur.</p><Ambulance/></aside><section><h2>{signup?'Solicitar cuenta':'Acceso de funcionarios'}</h2><p>{signup?'Un administrador o supervisor revisará tu solicitud.':'Ingresa con tu usuario de la base.'}</p><Account key={String(signup)} action={signup?'solicitar':'ingresar'} onLogin={P}/><button className="link" onClick={()=>A(!signup)}>{signup?'Volver al inicio de sesión':'Solicitar una cuenta'}</button></section></main>:<>
 <h1>{page}</h1><p>{p.nombre} · {p.estamento} · {p.rol}</p><nav>{['Nueva salida',statsName,...(canViewAll?['Funcionarios']:[])].map(x=><button key={x} aria-pressed={x===page} onClick={()=>G(x)}>{x}</button>)}</nav>
-<div hidden={page!=='Nueva salida'}><Registro p={p}/></div>{page===statsName&&<Stats canViewAll={canViewAll}/>}{page==='Funcionarios'&&canViewAll&&<><Admin/>{p.rol==='administrador'&&<DeleteAll db={db}/>}</>}</>}</>}
+<div hidden={page!=='Nueva salida'}><Registro p={p}/></div>{page===statsName&&<Stats canViewAll={canViewAll}/>}{page==='Funcionarios'&&canViewAll&&<><Admin isAdmin={p.rol==="administrador"}/>{p.rol==='administrador'&&<DeleteAll db={db}/>}</>}</>}</>}
 createRoot(document.getElementById('root')).render(<App/>)
