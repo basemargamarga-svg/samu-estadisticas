@@ -225,6 +225,31 @@ function Stats({canViewAll}){
 }
 
 
+
+function SearchX8(){
+ const [value,V]=state(''),[date,D]=state(''),[busy,B]=state(false),[answer,A]=state(null)
+ async function search(e){
+  e.preventDefault()
+  if(busy||!value.trim())return
+  B(true);A(null)
+  try{
+   const found=await result(db.rpc('existe_salida_x8',{codigo:value.trim(),fecha:date||null}))
+   if(typeof found!=='boolean')throw Error()
+   A({found})
+  }catch{A({error:true})}finally{B(false)}
+ }
+ return <section><h2>Consultar una salida por X-8</h2>
+ <p>Busca el código completo en ambas bases, incluidas las salidas registradas por otros funcionarios. Si el X-8 se repite, agrega la fecha de inicio del turno.</p>
+ <form onSubmit={search}>
+ <Input name="codigo" label="X-8" type="search" value={value} onChange={e=>{V(e.target.value);A(null)}} disabled={busy} autoComplete="off" maxLength={128}/>
+ <Input name="fecha" label="Fecha de inicio del turno (opcional)" type="date" required={false} disabled={busy} value={date} onChange={e=>{D(e.target.value);A(null)}}/>
+ <button className="primary" disabled={busy||!value.trim()}>{busy?'Buscando…':'Buscar salida'}</button>
+ <div aria-live="polite">{answer&&(answer.error?<output>No se pudo consultar el sistema. Vuelve a intentarlo.</output>:<output>
+ <strong style={{color:answer.found?'#72f5d2':'#ffda63'}}>{answer.found?'Salida registrada':'Sin coincidencias'}</strong><br/>
+ {answer.found?'Ya existe al menos una salida con el X-8 ':'No se encontró ninguna salida con el X-8 '}<b>{value.trim()}</b>{date?' para el turno del '+date.split('-').reverse().join('/'):' en todo el historial'}.
+ </output>)}</div>
+ </form></section>
+}
 function MyAccount({profile}){
  const [show,toggle]=state(false)
  const type=show?'text':'password'
@@ -255,6 +280,6 @@ const canViewAll=['administrador','supervisor'].includes(p?.rol)
 const statsName=canViewAll?'Estadísticas':'Mis estadísticas'
 return <><header><Brand/>{p&&<button onClick={async()=>{if(confirm('¿Cerrar sesión y descartar datos sin guardar?')){P(null);G('Nueva salida');await db.auth.signOut({scope:'local'})}}}>Cerrar sesión</button>}</header>
 {!p?<main><aside><small>ATENCIÓN PREHOSPITALARIA</small><h1>Estadísticas<br/>de salidas<span>.</span></h1><p>Registro de atenciones y actividad de los móviles de Marga Marga y Satélite Belloto Sur.</p><Ambulance/></aside><section><h2>{signup?'Solicitar cuenta':'Acceso de funcionarios'}</h2><p>{signup?'Un administrador o supervisor revisará tu solicitud.':'Ingresa con tu usuario de la base.'}</p><Account key={String(signup)} action={signup?'solicitar':'ingresar'} onLogin={P}/><button className="link" onClick={()=>A(!signup)}>{signup?'Volver al inicio de sesión':'Solicitar una cuenta'}</button></section></main>:<>
-<h1>{page}</h1><p>{p.nombre} · {p.estamento} · {p.rol}</p><nav>{['Nueva salida',statsName,...(canViewAll?['Funcionarios']:[]),'Mi cuenta'].map(x=><button key={x} aria-pressed={x===page} onClick={()=>G(x)}>{x}</button>)}</nav>
-<div hidden={page!=='Nueva salida'}><Registro p={p}/></div>{page==='Mi cuenta'&&<MyAccount profile={p}/>}{page===statsName&&<Stats canViewAll={canViewAll}/>}{page==='Funcionarios'&&canViewAll&&<><Admin isAdmin={p.rol==="administrador"}/>{p.rol==='administrador'&&<DeleteAll db={db}/>}</>}</>}</>}
+<h1>{page}</h1><p>{p.nombre} · {p.estamento} · {p.rol}</p><nav>{['Nueva salida','Buscar X-8',statsName,...(canViewAll?['Funcionarios']:[]),'Mi cuenta'].map(x=><button key={x} aria-pressed={x===page} onClick={()=>G(x)}>{x}</button>)}</nav>
+<div hidden={page!=='Nueva salida'}><Registro p={p}/></div>{page==='Buscar X-8'&&<SearchX8/>}{page==='Mi cuenta'&&<MyAccount profile={p}/>}{page===statsName&&<Stats canViewAll={canViewAll}/>}{page==='Funcionarios'&&canViewAll&&<><Admin isAdmin={p.rol==="administrador"}/>{p.rol==='administrador'&&<DeleteAll db={db}/>}</>}</>}</>}
 createRoot(document.getElementById('root')).render(<App/>)
