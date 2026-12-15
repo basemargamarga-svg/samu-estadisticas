@@ -70,7 +70,7 @@ const [revision,bump]=state(0),reload=()=>bump(x=>x+1)
 let [rows,R]=state([]),[msg,M]=state(''),[busy,B]=state(false)
 async function load(args){B(true);M('');try{if(args){await result(db.rpc('revisar_solicitud',args));reload()}R(await result(db.rpc('solicitudes_pendientes')))}catch(e){M(e.message)}finally{B(false)}}
 useEffect(()=>{load()},[])
-return <><section><h2>Solicitudes pendientes</h2>{msg|| (busy?'Consultando…':!rows.length?'Sin solicitudes pendientes.':rows.map(r=><article key={r.cuenta}>{r.nombre} · {r.estamento} · {r.usuario}{[true,false].map(v=><button key={String(v)} onClick={()=>{if(confirm((v?'¿Aprobar':'¿Rechazar')+' a '+r.usuario+'?'))load({cuenta:r.cuenta,aprobar:v})}}>{v?'Aprobar':'Rechazar'}</button>)}</article>))}<button disabled={busy} onClick={()=>load()}>Actualizar</button></section>
+return <><section><h2>Solicitudes pendientes</h2><p>Administradores y supervisores pueden aprobar o rechazar solicitudes. Pulsa Actualizar para consultar las nuevas.</p>{msg|| (busy?'Consultando…':!rows.length?'Sin solicitudes pendientes.':rows.map(r=><article key={r.cuenta}>{r.nombre} · {r.estamento} · {r.usuario}{[true,false].map(v=><button key={String(v)} onClick={()=>{if(confirm((v?'¿Aprobar':'¿Rechazar')+' a '+r.usuario+'?'))load({cuenta:r.cuenta,aprobar:v})}}>{v?'Aprobar':'Rechazar'}</button>)}</article>))}<button disabled={busy} onClick={()=>load()}>Actualizar</button></section>
 <details><summary>Crear cuenta activa</summary><Account action="crear" onCreated={reload}/></details><details><summary>Restablecer contraseña de funcionario</summary><Account action="restablecer"/></details>{isAdmin&&<Directory revision={revision}/>}</>}
 const norm=s=>s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'')
 function Multi({list,label,name}){
@@ -224,12 +224,37 @@ function Stats({canViewAll}){
  </div>
 }
 
+
+function MyAccount({profile}){
+ const [show,toggle]=state(false)
+ const type=show?'text':'password'
+ return <section><h2>Cambiar contraseña</h2><p>Usuario · {profile.usuario}</p>
+ <Form title="Guardar nueva contraseña" submit={async({actual,nueva,repetir},form)=>{
+  if(nueva!==repetir)throw Error('Las contraseñas nuevas no coinciden.')
+  if(actual===nueva)throw Error('Elige una contraseña diferente a la actual.')
+  if(new TextEncoder().encode(nueva).length>72||!nueva.trim())throw Error('Usa una contraseña de hasta 72 bytes que no sea solo espacios.')
+  const {data:{user},error}=await db.auth.getUser()
+  if(error||!user?.email)throw Error('No se pudo verificar la sesión. Vuelve a ingresar.')
+  const check=await db.auth.signInWithPassword({email:user.email,password:actual})
+  if(check.error||check.data.user?.id!==user.id)throw Error(check.error?.code==='invalid_credentials'?'La contraseña actual es incorrecta.':'No se pudo verificar la contraseña. Intenta nuevamente en unos minutos.')
+  const changed=await db.auth.updateUser({password:nueva,current_password:actual})
+  if(changed.error)throw Error(changed.error.code==='weak_password'?'Elige una contraseña más segura.':'No se pudo actualizar la contraseña. Intenta nuevamente.')
+  form.reset();toggle(false)
+  return 'Contraseña actualizada. Usa la nueva contraseña la próxima vez que ingreses.'
+ }}>
+ <input hidden readOnly autoComplete="username" value={profile.usuario}/>
+ <Input label="Contraseña actual" type={type} name="actual" autoComplete="current-password"/>
+ <Input label="Nueva contraseña" type={type} name="nueva" minLength={10} placeholder="Mínimo 10 caracteres" autoComplete="new-password"/>
+ <Input label="Confirmar nueva contraseña" type={type} name="repetir" minLength={10} autoComplete="new-password"/>
+ <label className="check"><input type="checkbox" checked={show} onChange={()=>toggle(!show)}/> Mostrar contraseñas</label>
+ </Form></section>
+}
 function App(){
 let [p,P]=state(null),[page,G]=state('Nueva salida'),[signup,A]=state(false)
 const canViewAll=['administrador','supervisor'].includes(p?.rol)
 const statsName=canViewAll?'Estadísticas':'Mis estadísticas'
 return <><header><Brand/>{p&&<button onClick={async()=>{if(confirm('¿Cerrar sesión y descartar datos sin guardar?')){P(null);G('Nueva salida');await db.auth.signOut({scope:'local'})}}}>Cerrar sesión</button>}</header>
 {!p?<main><aside><small>ATENCIÓN PREHOSPITALARIA</small><h1>Estadísticas<br/>de salidas<span>.</span></h1><p>Registro de atenciones y actividad de los móviles de Marga Marga y Satélite Belloto Sur.</p><Ambulance/></aside><section><h2>{signup?'Solicitar cuenta':'Acceso de funcionarios'}</h2><p>{signup?'Un administrador o supervisor revisará tu solicitud.':'Ingresa con tu usuario de la base.'}</p><Account key={String(signup)} action={signup?'solicitar':'ingresar'} onLogin={P}/><button className="link" onClick={()=>A(!signup)}>{signup?'Volver al inicio de sesión':'Solicitar una cuenta'}</button></section></main>:<>
-<h1>{page}</h1><p>{p.nombre} · {p.estamento} · {p.rol}</p><nav>{['Nueva salida',statsName,...(canViewAll?['Funcionarios']:[])].map(x=><button key={x} aria-pressed={x===page} onClick={()=>G(x)}>{x}</button>)}</nav>
-<div hidden={page!=='Nueva salida'}><Registro p={p}/></div>{page===statsName&&<Stats canViewAll={canViewAll}/>}{page==='Funcionarios'&&canViewAll&&<><Admin isAdmin={p.rol==="administrador"}/>{p.rol==='administrador'&&<DeleteAll db={db}/>}</>}</>}</>}
+<h1>{page}</h1><p>{p.nombre} · {p.estamento} · {p.rol}</p><nav>{['Nueva salida',statsName,...(canViewAll?['Funcionarios']:[]),'Mi cuenta'].map(x=><button key={x} aria-pressed={x===page} onClick={()=>G(x)}>{x}</button>)}</nav>
+<div hidden={page!=='Nueva salida'}><Registro p={p}/></div>{page==='Mi cuenta'&&<MyAccount profile={p}/>}{page===statsName&&<Stats canViewAll={canViewAll}/>}{page==='Funcionarios'&&canViewAll&&<><Admin isAdmin={p.rol==="administrador"}/>{p.rol==='administrador'&&<DeleteAll db={db}/>}</>}</>}</>}
 createRoot(document.getElementById('root')).render(<App/>)
