@@ -1,0 +1,20 @@
+import {range,percent,summarize} from './metrics.mjs'
+import assert from 'node:assert/strict'
+assert.deepEqual(range('Mensual','2024-02'),['2024-02-01','2024-02-29'])
+assert.deepEqual(range('Mensual','2025-12'),['2025-12-01','2025-12-31'])
+assert.deepEqual(range('Anual','','2026'),['2026-01-01','2026-12-31'])
+assert.equal(range('Entre fechas','','','2026-12-01','2026-11-30'),null)
+let g=summarize([{paciente:'Sin paciente',diagnosticos:['A'],farmacos:{}},{paciente:'Adulto',edad:23,unidad_edad:'Años',diagnosticos:['A','B'],farmacos:{X:3}}],['X','Y'])
+assert.deepEqual(g[4].list,[['23 años',1]])
+assert.deepEqual(g[8].list,[['A',2],['B',1]])
+assert.equal(g[15].qty,3)
+assert.equal(g[15].list[0][1],1)
+assert.equal(g[16].list[1][1],2)
+assert.equal(percent(2,3),'66,7 %')
+console.log('OK')
+import {generalGroups} from './metrics.mjs'
+const testGeneral=generalGroups({total:2,grupos:[['base','Base Marga Marga',2],['diagnosticos','A',2],['diagnosticos','B',1]],meds:{X:[3,1]}},['X','Y'])
+assert.deepEqual(testGeneral[0].list,[['Base Marga Marga',2]])
+assert.deepEqual(testGeneral[8].list,[['A',2],['B',1]])
+assert.deepEqual(testGeneral[15].list,[['Con uso registrado',1],['Sin uso registrado',1]])
+assert.equal(testGeneral[16].list[1][1],2)

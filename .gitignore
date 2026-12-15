@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.env*
+*.log
+*.csv
+*.pdf
+*.docx
+*.zip
+*.dump
+*.bak
+!.env.example
