@@ -138,15 +138,25 @@ import {range,percent,summarize,generalGroups} from './metrics.mjs'
 import './stats.css'
 import './identity.css'
 const colors=['#ffd133','#6aaaff','#ff8387','#7fddcf','#d5abff','#ffad61','#9ed8ff','#badc71','#9baabc']
+function mileage(rows,aggregate){
+ const sums=new Map()
+ if(!aggregate)for(const r of rows){
+  const vehicle=r.moviles[0]
+  sums.set(vehicle,(sums.get(vehicle)||0)+(Number(r.km_llegada)-Number(r.km_salida)))
+ }
+ const list=(aggregate||[...sums]).map(([name,n])=>[name,+Number(n).toFixed(2)])
+ list.sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0],'es',{numeric:true}))
+ return {title:'Kilómetros recorridos por móvil',unit:'km',list}
+}
 function Pie({group}){
  const {title,list,unit,qty}=group
  const [expanded,E]=state(false)
  const total=list.reduce((a,x)=>a+x[1],0)
- const caption=total+' '+(total===1?({salidas:'salida',pacientes:'paciente',observaciones:'observación',destinos:'destino',participaciones:'participación',selecciones:'selección',unidades:'unidad'}[unit]||unit):unit)
+ const caption=(unit==='km'?total.toLocaleString('es-CL',{maximumFractionDigits:2}):total)+' '+(total===1?({salidas:'salida',pacientes:'paciente',observaciones:'observación',destinos:'destino',participaciones:'participación',selecciones:'selección',unidades:'unidad'}[unit]||unit):unit)
  const fold=list.length>9
  const slices=fold?[...list.slice(0,8),['Resto ('+(list.length-8)+')',list.slice(8).reduce((a,x)=>a+x[1],0)]]:list
  let offset=0
- function legend([name,n],i){return <div className="legend" key={i}><em style={{background:colors[Math.min(i,8)]}}/><div>{name}</div><data>{n}</data><b>{percent(n,total)}</b></div>}
+ function legend([name,n],i){return <div className="legend" key={i}><em style={{background:colors[Math.min(i,8)]}}/><div>{name}</div><data>{unit==='km'?n.toLocaleString('es-CL')+' km':n}</data><b>{percent(n,total)}</b></div>}
  return <section className="pie"><h3>{title}</h3>
  <div className="caption">{caption}{qty!=null?' · '+qty+(qty===1?' unidad utilizada':' unidades utilizadas'):''}</div>
  {total>0?<svg viewBox="0 0 200 200" role="img" aria-label={title+' · '+caption}>{slices.map(([label,n],i)=>{
@@ -180,7 +190,7 @@ function Stats({canViewAll}){
  L({})
  ;(async()=>{
  if(all){
-  const data=await result(db.rpc('estadisticas_generales',{desde:period[0],hasta:period[1],sede:base||null}))
+  const data=await result(db.rpc('estadisticas_con_km',{desde:period[0],hasta:period[1],sede:base||null}))
   if(live)L({id,data})
   return
  }
@@ -201,12 +211,13 @@ function Stats({canViewAll}){
  const count=all?data?.total:rows?.length
  const message=!period?'Selecciona un período válido. La fecha de inicio debe ser anterior o igual al término.':(loaded.id===id&&loaded.error)||(count==null?'Consultando salidas…':!count?'No hay salidas registradas en este período.':'')
  const groups=count?(all?generalGroups(data,meds):summarize(rows,meds)):[]
+ if(count)groups.splice(14,0,mileage(rows,all?data.km_movil:null))
  const summaryItems=['Total de salidas','Participaciones de móviles','Kilómetros']
  const items=[...summaryItems,...groups.map(g=>g.title)]
  const selectedGroups=groups.filter(g=>!excluded.includes(g.title))
  const selectedCount=items.filter(t=>!excluded.includes(t)).length
  const date=s=>s.split('-').reverse().join('/')
- const km=all?data?.km:rows?.reduce((a,r)=>a+r.km_llegada-r.km_salida,0)
+ const km=all?data?.km:rows?.reduce((a,r)=>a+(r.km_llegada-r.km_salida),0)
  const mobiles=all?data?.moviles:rows?.reduce((a,r)=>a+r.moviles.length,0)
  function csv(){
  const lines=[['Grupo','Categoría','Cantidad','Total de referencia','Porcentaje','Unidad'],['Total','Salidas',count],['Total','Participaciones de móviles',mobiles],['Total','Kilómetros',km.toFixed(2).replace('.',',')]]
@@ -227,15 +238,15 @@ function Stats({canViewAll}){
  <p>Edad y género excluyen las salidas sin paciente. En diagnósticos, destinos, móviles y tipos de móvil, el porcentaje se calcula sobre el total de opciones marcadas.</p>
  <style>{'@media print{.reportOptions{display:none}}'}</style><details className="reportOptions"><summary>Elegir ítems para Word y PDF · {selectedCount} de {items.length}</summary>
  <div className="exports"><button onClick={()=>exclude([])}>Seleccionar todo</button><button onClick={()=>exclude(items)}>Desmarcar todo</button></div>
- {[[0,3,'Resumen'],[3,17,'Estadísticas'],[17,items.length,'Medicamentos controlados']].map(([from,to,title])=><div key={title}><h3>{title}</h3>
+ {[[0,3,'Resumen'],[3,18,'Estadísticas'],[18,items.length,'Medicamentos controlados']].map(([from,to,title])=><div key={title}><h3>{title}</h3>
  <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,220px),1fr))',gap:10}}>
  {items.slice(from,to).map(t=><label key={t} className="check"><input type="checkbox" checked={!excluded.includes(t)} onChange={e=>exclude(e.target.checked?excluded.filter(x=>x!==t):[...excluded,t])}/>{t}</label>)}</div></div>)}
  </details>
  {!selectedCount&&<p role="status">Selecciona al menos un ítem para descargar Word o PDF.</p>}
  <div className="exports">{[['docx','Word'],['pdf','PDF']].map(([ext,name])=><button key={ext} disabled={!!exporting||!selectedCount} onClick={()=>exportFile(ext)}>{exporting===ext?'Preparando…':'Descargar '+name}</button>)}<button onClick={csv}>Descargar CSV</button><button onClick={()=>window.print()}>Imprimir</button></div>{exportError&&<output role="alert">{exportError}</output>}
- <div className="pies">{groups.slice(0,14).map(g=><Pie key={g.title+id} group={g}/>)}</div>
+ <div className="pies">{groups.slice(0,15).map(g=><Pie key={g.title+id} group={g}/>)}</div>
  <h2>Medicamentos controlados</h2><p>El consumo compara unidades registradas. Cada presentación muestra el porcentaje de salidas con y sin uso registrado.</p>
- <div className="pies">{groups.slice(14).map(g=><Pie key={g.title+id} group={g}/>)}</div></>}
+ <div className="pies">{groups.slice(15).map(g=><Pie key={g.title+id} group={g}/>)}</div></>}
  </div>
 }
 
