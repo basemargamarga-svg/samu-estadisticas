@@ -4,7 +4,7 @@ import {percent} from './metrics.mjs'
 
 const ink='082B56',accent='125299',muted='45617A'
 const fmt=x=>x.toLocaleString('es-CL',{maximumFractionDigits:2})
-const note='Edad y género excluyen las salidas sin paciente. Las categorías múltiples cuentan selecciones. Cada medicamento indica salidas con y sin uso registrado.'
+const note='Los porcentajes se calculan sobre el total de referencia de cada gráfico.'
 function chart(list,total,palette){
  const canvas=document.createElement('canvas')
  canvas.width=canvas.height=540
@@ -23,10 +23,10 @@ function chart(list,total,palette){
  })
  return canvas.toDataURL('image/png')
 }
-function prepare({groups,base,period,mode,scope,count,mobiles,km,colors}){
+function prepare({groups,totals=[true,true,true],base,period,mode,scope,count,mobiles,km,colors}){
  const dates=period.map(d=>d.split('-').reverse().join('/')).join(' al ')
  return {scope:scope.toUpperCase(),title:'Estadísticas de salidas',filters:[mode,base||'Todas las bases',dates].join('   /   '),
- summary:fmt(count)+' salidas    ·    '+fmt(mobiles)+' participaciones de móviles    ·    '+fmt(km)+' km',
+ summary:[fmt(count)+' salidas',fmt(mobiles)+' participaciones de móviles',fmt(km)+' km'].filter((_,i)=>totals[i]).join('    ·    '),
  sections:groups.map(({title,unit,qty,list})=>{
  const total=list.reduce((a,x)=>a+x[1],0)
  return {title,subtitle:'Total de '+unit+': '+fmt(total)+(qty==null?'':'   ·   Unidades utilizadas: '+fmt(qty))+(list.length>9?'   ·   Gris: resto de categorías':''),
@@ -44,11 +44,11 @@ function pdf(r){
  d.setFillColor('#FFD133');d.rect(15,6,180,2,'F');text('SAMU    /    MARGA MARGA',15,15,10,accent,true)
  text(r.scope,195,15,9,muted,false,'right')
  text(r.title,15,26,20,ink,true);text(r.filters,15,34,10)
- d.setFillColor('#FFF2BB');d.rect(15,39,180,11,'F');text(r.summary,18,46,11,accent,true)
+ if(r.summary){d.setFillColor('#FFF2BB');d.rect(15,39,180,11,'F');text(r.summary,18,46,11,accent,true)}
  text('Fecha de turno  ·  Uso interno',15,287,9,muted);text(String(d.getNumberOfPages()),195,287,9,muted,true,'right')
- y=59
+ y=r.summary?59:44
  }
- page();d.setFontSize(9);text(d.splitTextToSize(note,177),15,y,9,muted);y+=14
+ page();if(r.sections.length){d.setFontSize(9);text(d.splitTextToSize(note,177),15,y,9,muted);y+=14}
  for(const g of r.sections){
  const lines=g.rows.map(([name,n,p,c])=>{d.setFont('helvetica','normal');d.setFontSize(9);return [d.splitTextToSize(name,86),n,p,c]})
  const height=lines.reduce((a,[v])=>a+4+v.length*4,0)
@@ -80,7 +80,7 @@ async function word(r){
  const borders=Object.fromEntries(['top','bottom','left','right','insideHorizontal','insideVertical'].map(k=>[k,border]))
  const table=(widths,rows)=>new Table({width:{size:widths.reduce((a,b)=>a+b),type:WidthType.DXA},columnWidths:widths,borders,rows})
  const cell=(width,children,fill='FFFFFF')=>new TableCell({width:{size:width,type:WidthType.DXA},children,shading:{fill},margins:{top:40,bottom:40,left:65,right:65}})
- const body=[p('SAMU    /    MARGA MARGA      ·      '+r.scope,20,accent,true),p(r.title,40,ink,true),p(r.filters,21),new Paragraph({shading:{fill:'FFF2BB'},children:[run(r.summary,23,ink,true)],spacing:{before:70,after:140}}),p(note,18,muted,false,190)]
+ const body=[p('SAMU    /    MARGA MARGA      ·      '+r.scope,20,accent,true),p(r.title,40,ink,true),p(r.filters,21),...(r.summary?[new Paragraph({shading:{fill:'FFF2BB'},children:[run(r.summary,23,ink,true)],spacing:{before:70,after:140}})]:[]),...(r.sections.length?[p(note,18,muted,false,190)]:[])]
  for(const g of r.sections){
  body.push(p(g.title,28,ink,true,50,true),p(g.subtitle,19,accent,false,90,true))
  const widths=[280,4160,1020,1040]

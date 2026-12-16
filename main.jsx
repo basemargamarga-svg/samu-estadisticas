@@ -14,11 +14,12 @@ function Input({name,label,opts,type='text',...props}){return <label>{label}{opt
 function Form({submit,children,title}){
 const [busy,B]=state(false),[msg,M]=state('')
 return <form onInput={()=>M('')} onSubmit={async e=>{e.preventDefault();if(busy)return;let f=e.currentTarget;B(true);M('');try{M(await submit(Object.fromEntries(new FormData(f)),f))}catch(err){M(err instanceof TypeError?'No se pudo conectar. Comprueba tu conexión.':err.message)}finally{B(false)}}}>{children}<button className="primary" disabled={busy}>{busy?'Procesando…':title}</button>{msg&&<output role="status">{msg}</output>}</form>}
-function Account({action,onLogin,onCreated}){
+function Account({action,onLogin,onCreated,target}){
 const login=action==='ingresar',profile=['crear','solicitar'].includes(action)
 const [visible,V]=state(false)
 return <Form title={{ingresar:'Iniciar sesión  →',solicitar:'Enviar solicitud',crear:'Crear cuenta',restablecer:'Restablecer contraseña'}[action]} submit={async({confirmar,...fields},f)=>{
 if(!login&&confirmar!==fields.clave)throw Error('Las contraseñas no coinciden.')
+if(target){fields.usuario=target;if(!confirm('¿Restablecer la contraseña de @'+target+'?'))return 'Sin cambios.'}
 let token=(await db.auth.getSession()).data.session?.access_token||key
 let res=await fetch(url+'/functions/v1/cuentas',{method:'POST',headers:{apikey:key,Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({...fields,accion:action})})
 let data=await res.json()
@@ -29,12 +30,13 @@ return action==='solicitar'?'Solicitud enviada. Espera la aprobación de un admi
 }}>
 {profile&&<><Input name="nombre" label="Nombre y apellido" maxLength={100}/><Input name="estamento" label="Estamento" opts={['TENS','Enfermero']}/></>}
 {action==='crear'&&<><label>Tipo de cuenta<select name="rol" defaultValue="funcionario" required><option value="funcionario">Usuario normal</option><option value="supervisor">Supervisor</option></select></label><p>El usuario normal ve sus propias estadísticas. El supervisor ve todas las estadísticas y puede gestionar cuentas, incluso crear otros supervisores. Solo el administrador puede eliminar todas las salidas.</p></>}
-<Input name="usuario" label="Usuario" placeholder="nombre.apellido" autoCapitalize="none" autoComplete="username" pattern="[A-Za-z0-9][A-Za-z0-9._\-]{2,49}" title="Entre 3 y 50 caracteres, sin espacios ni tildes"/>
-<Input name="clave" label={action==='restablecer'?'Nueva contraseña':'Contraseña'} type={visible?'text':'password'} autoComplete={login?'current-password':'new-password'} minLength={10} placeholder="Mínimo 10 caracteres"/>
-{!login&&<Input name="confirmar" label="Confirmar contraseña" type={visible?'text':'password'} autoComplete="new-password" minLength={10}/>}
+<Input defaultValue={target} readOnly={!!target} name="usuario" label="Usuario" placeholder="nombre.apellido" autoCapitalize="none" autoComplete="username" pattern="[A-Za-z0-9][A-Za-z0-9._\-]{2,49}" title="Entre 3 y 50 caracteres, sin espacios ni tildes"/>
+<Input name="clave" label={action==='restablecer'?'Nueva contraseña':'Contraseña'} type={visible?'text':'password'} autoComplete={login?'current-password':'new-password'} minLength={4} placeholder="Mínimo 4 caracteres"/>
+{!login&&<Input name="confirmar" label="Confirmar contraseña" type={visible?'text':'password'} autoComplete="new-password" minLength={4}/>}
+<small>{login?'Tras 5 intentos fallidos en 15 minutos, espera a que venza el bloqueo.':'Mínimo 4 caracteres. Para mayor seguridad usa una clave larga y única.'}</small>
 <label className="check"><input type="checkbox" checked={visible} onChange={()=>V(!visible)}/> Mostrar contraseña</label></Form>}
 
-function Directory({revision}){
+function Directory({revision,isAdmin}){
  const [list,L]=state([]),[busy,B]=state(true),[message,M]=state(''),[query,Q]=state('')
  const roles={administrador:'Administrador',supervisor:'Supervisor',funcionario:'Usuario normal'}
  const seq=React.useRef(0)
@@ -42,7 +44,7 @@ function Directory({revision}){
   const id=++seq.current
   B(true);M(note)
   try{
-   const rows=await result(db.rpc('directorio_funcionarios'))
+   const rows=await result(db.rpc(isAdmin?'directorio_funcionarios':'funcionarios_activos_reset'))
    if(id===seq.current)L(rows)
   }catch{if(id===seq.current){L([]);M(note+' No se pudo cargar el listado. Intenta actualizar.')}}finally{if(id===seq.current)B(false)}
  }
@@ -62,7 +64,8 @@ function Directory({revision}){
  {!busy&&!filtered.length&&!message&&<p>Sin coincidencias.</p>}
  {filtered.map(a=><article key={a.id} style={{borderTop:'1px solid #38516a',marginTop:12,display:'flex',alignItems:'center',justifyContent:'space-between',flexWrap:'wrap',gap:10}}>
  <div><strong>{a.nombre}</strong> · @{a.usuario}<br/>{a.estamento||'Sin estamento'} · <strong>{roles[a.rol]}</strong> · {a.activo?'Activa':a.estado==='pendiente'?'Pendiente':a.estado==='rechazado'?'Rechazada':'Inactiva'}</div>
- {a.activo&&a.estado==='activo'&&['funcionario','supervisor'].includes(a.rol)&&<button disabled={busy} onClick={()=>change(a)}>{a.rol==='supervisor'?'Quitar permisos de supervisor':'Dar permisos de supervisor'}</button>}
+ {a.activo&&a.estado==='activo'&&a.rol==='funcionario'&&<details style={{width:'100%',margin:'6px 0',padding:14}}><summary>Restablecer contraseña de @{a.usuario}</summary><Account action="restablecer" target={a.usuario}/></details>}
+ {isAdmin&&a.activo&&a.estado==='activo'&&['funcionario','supervisor'].includes(a.rol)&&<button disabled={busy} onClick={()=>change(a)}>{a.rol==='supervisor'?'Quitar permisos de supervisor':'Dar permisos de supervisor'}</button>}
  </article>)}</section>
 }
 function Admin({isAdmin}){
@@ -71,7 +74,7 @@ let [rows,R]=state([]),[msg,M]=state(''),[busy,B]=state(false)
 async function load(args){B(true);M('');try{if(args){await result(db.rpc('revisar_solicitud',args));reload()}R(await result(db.rpc('solicitudes_pendientes')))}catch(e){M(e.message)}finally{B(false)}}
 useEffect(()=>{load()},[])
 return <><section><h2>Solicitudes pendientes</h2><p>Administradores y supervisores pueden aprobar o rechazar solicitudes. Pulsa Actualizar para consultar las nuevas.</p>{msg|| (busy?'Consultando…':!rows.length?'Sin solicitudes pendientes.':rows.map(r=><article key={r.cuenta}>{r.nombre} · {r.estamento} · {r.usuario}{[true,false].map(v=><button key={String(v)} onClick={()=>{if(confirm((v?'¿Aprobar':'¿Rechazar')+' a '+r.usuario+'?'))load({cuenta:r.cuenta,aprobar:v})}}>{v?'Aprobar':'Rechazar'}</button>)}</article>))}<button disabled={busy} onClick={()=>load()}>Actualizar</button></section>
-<details><summary>Crear cuenta activa</summary><Account action="crear" onCreated={reload}/></details><details><summary>Restablecer contraseña de funcionario</summary><Account action="restablecer"/></details>{isAdmin&&<Directory revision={revision}/>}</>}
+<details><summary>Crear cuenta activa</summary><Account action="crear" onCreated={reload}/></details><Directory revision={revision} isAdmin={isAdmin}/></>}
 const norm=s=>s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'')
 function Multi({list,label,name}){
 let [q,Q]=state(''),[arr,A]=state([])
@@ -159,10 +162,11 @@ function Pie({group}){
 function Stats({canViewAll}){
  const [all,setAll]=state(canViewAll)
  const scope=all?'Todas las salidas':'Mis registros'
+ const [excluded,exclude]=state([])
  const [exporting,busyExport]=state(''),[exportError,failExport]=state('')
  async function exportFile(format){
  busyExport(format);failExport('')
- try{await download(format,{groups,base,period,mode,scope,count,mobiles,km,colors})}
+ try{await download(format,{groups:selectedGroups,totals:summaryItems.map(t=>!excluded.includes(t)),base,period,mode,scope,count,mobiles,km,colors})}
  catch(error){console.error(error);failExport('No se pudo crear el archivo. Intenta de nuevo.')}
  finally{busyExport('')}
  }
@@ -197,6 +201,10 @@ function Stats({canViewAll}){
  const count=all?data?.total:rows?.length
  const message=!period?'Selecciona un período válido. La fecha de inicio debe ser anterior o igual al término.':(loaded.id===id&&loaded.error)||(count==null?'Consultando salidas…':!count?'No hay salidas registradas en este período.':'')
  const groups=count?(all?generalGroups(data,meds):summarize(rows,meds)):[]
+ const summaryItems=['Total de salidas','Participaciones de móviles','Kilómetros']
+ const items=[...summaryItems,...groups.map(g=>g.title)]
+ const selectedGroups=groups.filter(g=>!excluded.includes(g.title))
+ const selectedCount=items.filter(t=>!excluded.includes(t)).length
  const date=s=>s.split('-').reverse().join('/')
  const km=all?data?.km:rows?.reduce((a,r)=>a+r.km_llegada-r.km_salida,0)
  const mobiles=all?data?.moviles:rows?.reduce((a,r)=>a+r.moviles.length,0)
@@ -217,7 +225,14 @@ function Stats({canViewAll}){
  <h2>{base||'Todas las bases'}</h2><p>{scope} por fecha de turno · {date(period[0])} al {date(period[1])}</p>
  <div className="totals">{[[count,'Salidas'],[mobiles,'Participaciones de móviles'],[+km.toFixed(2),'Kilómetros']].map(([v,k])=><div key={k}><strong>{v.toLocaleString('es-CL')}</strong>{k}</div>)}</div>
  <p>Edad y género excluyen las salidas sin paciente. En diagnósticos, destinos, móviles y tipos de móvil, el porcentaje se calcula sobre el total de opciones marcadas.</p>
- <div className="exports">{[['docx','Word'],['pdf','PDF']].map(([ext,name])=><button key={ext} disabled={!!exporting} onClick={()=>exportFile(ext)}>{exporting===ext?'Preparando…':'Descargar '+name}</button>)}<button onClick={csv}>Descargar CSV</button><button onClick={()=>window.print()}>Imprimir</button></div>{exportError&&<output role="alert">{exportError}</output>}
+ <style>{'@media print{.reportOptions{display:none}}'}</style><details className="reportOptions"><summary>Elegir ítems para Word y PDF · {selectedCount} de {items.length}</summary>
+ <div className="exports"><button onClick={()=>exclude([])}>Seleccionar todo</button><button onClick={()=>exclude(items)}>Desmarcar todo</button></div>
+ {[[0,3,'Resumen'],[3,17,'Estadísticas'],[17,items.length,'Medicamentos controlados']].map(([from,to,title])=><div key={title}><h3>{title}</h3>
+ <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,220px),1fr))',gap:10}}>
+ {items.slice(from,to).map(t=><label key={t} className="check"><input type="checkbox" checked={!excluded.includes(t)} onChange={e=>exclude(e.target.checked?excluded.filter(x=>x!==t):[...excluded,t])}/>{t}</label>)}</div></div>)}
+ </details>
+ {!selectedCount&&<p role="status">Selecciona al menos un ítem para descargar Word o PDF.</p>}
+ <div className="exports">{[['docx','Word'],['pdf','PDF']].map(([ext,name])=><button key={ext} disabled={!!exporting||!selectedCount} onClick={()=>exportFile(ext)}>{exporting===ext?'Preparando…':'Descargar '+name}</button>)}<button onClick={csv}>Descargar CSV</button><button onClick={()=>window.print()}>Imprimir</button></div>{exportError&&<output role="alert">{exportError}</output>}
  <div className="pies">{groups.slice(0,14).map(g=><Pie key={g.title+id} group={g}/>)}</div>
  <h2>Medicamentos controlados</h2><p>El consumo compara unidades registradas. Cada presentación muestra el porcentaje de salidas con y sin uso registrado.</p>
  <div className="pies">{groups.slice(14).map(g=><Pie key={g.title+id} group={g}/>)}</div></>}
@@ -258,19 +273,20 @@ function MyAccount({profile}){
   if(nueva!==repetir)throw Error('Las contraseñas nuevas no coinciden.')
   if(actual===nueva)throw Error('Elige una contraseña diferente a la actual.')
   if(new TextEncoder().encode(nueva).length>72||!nueva.trim())throw Error('Usa una contraseña de hasta 72 bytes que no sea solo espacios.')
-  const {data:{user},error}=await db.auth.getUser()
-  if(error||!user?.email)throw Error('No se pudo verificar la sesión. Vuelve a ingresar.')
-  const check=await db.auth.signInWithPassword({email:user.email,password:actual})
-  if(check.error||check.data.user?.id!==user.id)throw Error(check.error?.code==='invalid_credentials'?'La contraseña actual es incorrecta.':'No se pudo verificar la contraseña. Intenta nuevamente en unos minutos.')
-  const changed=await db.auth.updateUser({password:nueva,current_password:actual})
-  if(changed.error)throw Error(changed.error.code==='weak_password'?'Elige una contraseña más segura.':'No se pudo actualizar la contraseña. Intenta nuevamente.')
+  const token=(await db.auth.getSession()).data.session?.access_token
+  if(!token)throw Error('Vuelve a ingresar.')
+  const res=await fetch(url+'/functions/v1/cuentas',{method:'POST',headers:{apikey:key,Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({accion:'cambiar',usuario:profile.usuario,clave:actual,nueva})})
+  const data=await res.json()
+  if(!res.ok)throw Error(data.error||'No se pudo actualizar la contraseña.')
   form.reset();toggle(false)
+  const session=await db.auth.setSession(data)
+  if(session.error)return 'Contraseña actualizada. Vuelve a ingresar con tu nueva clave.'
   return 'Contraseña actualizada. Usa la nueva contraseña la próxima vez que ingreses.'
  }}>
  <input hidden readOnly autoComplete="username" value={profile.usuario}/>
  <Input label="Contraseña actual" type={type} name="actual" autoComplete="current-password"/>
- <Input label="Nueva contraseña" type={type} name="nueva" minLength={10} placeholder="Mínimo 10 caracteres" autoComplete="new-password"/>
- <Input label="Confirmar nueva contraseña" type={type} name="repetir" minLength={10} autoComplete="new-password"/>
+ <Input label="Nueva contraseña" type={type} name="nueva" minLength={4} placeholder="Mínimo 4 caracteres" autoComplete="new-password"/>
+ <Input label="Confirmar nueva contraseña" type={type} name="repetir" minLength={4} autoComplete="new-password"/>
  <label className="check"><input type="checkbox" checked={show} onChange={()=>toggle(!show)}/> Mostrar contraseñas</label>
  </Form></section>
 }
